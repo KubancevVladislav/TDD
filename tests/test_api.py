@@ -5,7 +5,6 @@ import pytest
 from bonus.api import create_app
 from bonus.orders import Order
 
-
 ACCRUAL = {"operationId": "a1", "orderId": "first"}
 REDEMPTION = {"operationId": "r1", "orderId": "next", "amount": 30}
 
@@ -143,3 +142,25 @@ def test_failed_attempt_does_not_use_up_id(client):
     assert client.post("/redemptions", json=REDEMPTION).status_code == 409
     client.post("/accruals", json=ACCRUAL)
     assert client.post("/redemptions", json=REDEMPTION).json["balance"] == 5
+
+
+def test_second_redemption_for_same_order_is_rejected(client):
+    client.post("/accruals", json=ACCRUAL)
+    data = {**REDEMPTION, "amount": 10}
+    assert client.post("/redemptions", json=data).status_code == 200
+    data["operationId"] = "r2"
+
+    response = client.post("/redemptions", json=data)
+    assert response.status_code == 409
+    assert response.json == {"error": "ALREADY_PROCESSED"}
+    assert client.get("/balances/alice").json == {"balance": 25}
+
+
+def test_order_limit_is_checked_before_debit(client):
+    client.post("/accruals", json=ACCRUAL)
+    data = {**REDEMPTION, "amount": 31}
+    response = client.post("/redemptions", json=data)
+
+    assert response.status_code == 409
+    assert response.json == {"error": "ORDER_LIMIT"}
+    assert client.get("/balances/alice").json == {"balance": 35}

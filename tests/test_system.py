@@ -59,7 +59,8 @@ def test_purchase_redemption_and_refund(api, orders_url):
     assert submit(api, "redemptions", DEBIT).json()["delta"] == -40
     assert balance(api) == 10
 
-    requests.post(f"{orders_url}/orders/first/refund", timeout=5).raise_for_status()
+    url = f"{orders_url}/orders/first/refund"
+    requests.post(url, timeout=5).raise_for_status()
     receipt = submit(api, "refunds", REFUND)
     assert receipt.json() == {"balance": -40, "delta": -50}
     assert submit(api, "refunds", REFUND).json() == receipt.json()
@@ -82,7 +83,9 @@ def test_restart_keeps_balance_and_operation_ids(database, orders_url):
 
 def test_parallel_requests_credit_once(api):
     with ThreadPoolExecutor(max_workers=4) as pool:
-        calls = [pool.submit(submit, api, "accruals", CREDIT) for _ in range(4)]
+        calls = [
+            pool.submit(submit, api, "accruals", CREDIT) for _ in range(4)
+        ]
         for call in calls:
             assert call.result().json() == {"delta": 50, "balance": 50}
     assert balance(api) == 50
