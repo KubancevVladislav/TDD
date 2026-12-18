@@ -12,3 +12,11 @@ class Order:
 
 def valid_id(value) -> bool:
     return isinstance(value, str) and bool(re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", value))
+
+
+class OrderServiceError(Exception):
+    pass
+
+
+def fetch_order(base_url, order_id):
+    return None
