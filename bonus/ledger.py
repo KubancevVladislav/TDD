@@ -4,6 +4,13 @@ from contextlib import closing
 from .rules import BonusError, check_redemption, earned
 
 
+REQUIRED_STATUS = {
+    "accrue": "PAID",
+    "redeem": "CREATED",
+    "refund": "REFUNDED",
+}
+
+
 def read_balance(db, user_id):
     return db.execute(
         "SELECT coalesce(sum(delta), 0) FROM operations WHERE user_id = ?",
@@ -22,6 +29,23 @@ def previous_result(db, operation_id, kind, order_id, amount):
     if row[:3] != (kind, order_id, amount):
         raise BonusError("OPERATION_CONFLICT")
     return {"delta": row[3], "balance": row[4]}
+
+
+def calculate_delta(db, kind, order_id, order, amount, balance):
+    if kind == "accrue":
+        return earned(order.total_kopecks, order.bonus_paid)
+    if kind == "redeem":
+        check_redemption(order.total_kopecks, amount, balance)
+        return -amount
+
+    credit = db.execute(
+        "SELECT delta FROM operations WHERE kind = 'accrue' "
+        "AND order_id = ? AND user_id = ?",
+        (order_id, order.user_id),
+    ).fetchone()
+    if credit is None:
+        raise BonusError("NO_ACCRUAL")
+    return -credit[0]
 
 
 class Ledger:
@@ -53,41 +77,28 @@ class Ledger:
                 return receipt
 
         order = self.get_order(order_id)
-        required = {"accrue": "PAID", "redeem": "CREATED", "refund": "REFUNDED"}
-        if order.status != required[kind]:
-            raise BonusError("INVALID_STATUS")
 
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            # Пока ждали Order Service, другой запрос мог изменить баланс.
+            # За время запроса к Order Service операция могла завершиться.
             receipt = previous_result(db, operation_id, kind, order_id, amount)
             if receipt:
                 return receipt
+            if order.status != REQUIRED_STATUS[kind]:
+                raise BonusError("INVALID_STATUS")
             if db.execute(
                 "SELECT 1 FROM operations WHERE order_id = ? AND kind = ?",
                 (order_id, kind),
             ).fetchone():
                 raise BonusError("ALREADY_PROCESSED")
             balance = read_balance(db, order.user_id)
-            if kind == "accrue":
-                delta = earned(order.total_kopecks, order.bonus_paid)
-            elif kind == "redeem":
-                check_redemption(order.total_kopecks, amount, balance)
-                delta = -amount
-            else:
-                credit = db.execute(
-                    "SELECT delta FROM operations WHERE kind = 'accrue' "
-                    "AND order_id = ? AND user_id = ?",
-                    (order_id, order.user_id),
-                ).fetchone()
-                if credit is None:
-                    raise BonusError("NO_ACCRUAL")
-                delta = -credit[0]
-
+            delta = calculate_delta(db, kind, order_id, order, amount, balance)
             new_balance = balance + delta
             db.execute(
                 "INSERT INTO operations VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (operation_id, kind, order_id, order.user_id, amount,
-                 delta, new_balance),
+                (
+                    operation_id, kind, order_id, order.user_id,
+                    amount, delta, new_balance,
+                ),
             )
         return {"delta": delta, "balance": new_balance}

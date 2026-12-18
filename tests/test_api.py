@@ -6,6 +6,10 @@ from bonus.api import create_app
 from bonus.orders import Order
 
 
+ACCRUAL = {"operationId": "a1", "orderId": "first"}
+REDEMPTION = {"operationId": "r1", "orderId": "next", "amount": 30}
+
+
 @pytest.fixture
 def orders():
     data = {
@@ -20,10 +24,6 @@ def client(database, orders):
     app = create_app(database, orders)
     app.testing = True
     return app.test_client()
-
-
-REDEMPTION = {"operationId": "r1", "orderId": "next", "amount": 30}
-ACCRUAL = {"operationId": "a1", "orderId": "first"}
 
 
 def test_balance_changes_only_for_order_owner(client):
@@ -92,7 +92,8 @@ def test_refund_reverses_original_credit(client, orders):
     orders.side_effect = None
     orders.return_value = Order("alice", 100_000, 300, "REFUNDED")
 
-    response = client.post("/refunds", json={"operationId": "f1", "orderId": "first"})
+    data = {"operationId": "f1", "orderId": "first"}
+    response = client.post("/refunds", json=data)
 
     assert response.status_code == 200
     assert response.json == {"delta": -35, "balance": -30}
@@ -103,7 +104,8 @@ def test_refund_without_credit_is_rejected(client, orders):
     orders.side_effect = None
     orders.return_value = Order("alice", 100_000, 0, "REFUNDED")
 
-    response = client.post("/refunds", json={"operationId": "f2", "orderId": "first"})
+    data = {"operationId": "f2", "orderId": "first"}
+    response = client.post("/refunds", json=data)
     assert response.status_code == 409
     assert response.json == {"error": "NO_ACCRUAL"}
 
