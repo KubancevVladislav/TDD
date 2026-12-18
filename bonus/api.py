@@ -1,7 +1,7 @@
 from flask import Flask, request
 
 from .ledger import Ledger
-from .orders import valid_id
+from .orders import OrderServiceError, valid_id
 from .rules import BonusError
 
 
@@ -13,6 +13,12 @@ def create_app(database, get_order):
     def bonus_error(error):
         status = 400 if str(error) == "INVALID_AMOUNT" else 409
         return {"error": str(error)}, status
+
+    @app.errorhandler(OrderServiceError)
+    def order_error(error):
+        code = str(error)
+        statuses = {"ORDER_NOT_FOUND": 404, "ORDER_TIMEOUT": 504}
+        return {"error": code}, statuses.get(code, 502)
 
     @app.get("/balances/<user_id>")
     def balance(user_id):
