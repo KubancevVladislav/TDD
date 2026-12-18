@@ -1,7 +1,7 @@
 import sqlite3
 from contextlib import closing
 
-from .rules import BonusError, earned
+from .rules import BonusError, check_redemption, earned
 
 
 def read_balance(db, user_id):
@@ -34,13 +34,29 @@ class Ledger:
 
     def apply(self, kind, operation_id, order_id, amount=0):
         order = self.get_order(order_id)
-        if order.status != "PAID":
+        required = {"accrue": "PAID", "redeem": "CREATED", "refund": "REFUNDED"}
+        if order.status != required[kind]:
             raise BonusError("INVALID_STATUS")
 
-        delta = earned(order.total_kopecks, order.bonus_paid)
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            new_balance = read_balance(db, order.user_id) + delta
+            balance = read_balance(db, order.user_id)
+            if kind == "accrue":
+                delta = earned(order.total_kopecks, order.bonus_paid)
+            elif kind == "redeem":
+                check_redemption(order.total_kopecks, amount, balance)
+                delta = -amount
+            else:
+                credit = db.execute(
+                    "SELECT delta FROM operations WHERE kind = 'accrue' "
+                    "AND order_id = ? AND user_id = ?",
+                    (order_id, order.user_id),
+                ).fetchone()
+                if credit is None:
+                    raise BonusError("NO_ACCRUAL")
+                delta = -credit[0]
+
+            new_balance = balance + delta
             db.execute(
                 "INSERT INTO operations VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (operation_id, kind, order_id, order.user_id, amount,
