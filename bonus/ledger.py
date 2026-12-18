@@ -1,0 +1,49 @@
+import sqlite3
+from contextlib import closing
+
+from .rules import BonusError, earned
+
+
+def read_balance(db, user_id):
+    return db.execute(
+        "SELECT coalesce(sum(delta), 0) FROM operations WHERE user_id = ?",
+        (user_id,),
+    ).fetchone()[0]
+
+
+class Ledger:
+    def __init__(self, database, get_order):
+        self.database = database
+        self.get_order = get_order
+        with closing(sqlite3.connect(database)) as db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS operations (
+                    operation_id TEXT PRIMARY KEY,
+                    kind TEXT NOT NULL,
+                    order_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    amount INTEGER NOT NULL,
+                    delta INTEGER NOT NULL,
+                    balance INTEGER NOT NULL
+                )
+            """)
+
+    def balance(self, user_id):
+        with closing(sqlite3.connect(self.database)) as db:
+            return read_balance(db, user_id)
+
+    def apply(self, kind, operation_id, order_id, amount=0):
+        order = self.get_order(order_id)
+        if order.status != "PAID":
+            raise BonusError("INVALID_STATUS")
+
+        delta = earned(order.total_kopecks, order.bonus_paid)
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            new_balance = read_balance(db, order.user_id) + delta
+            db.execute(
+                "INSERT INTO operations VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (operation_id, kind, order_id, order.user_id, amount,
+                 delta, new_balance),
+            )
+        return {"delta": delta, "balance": new_balance}
