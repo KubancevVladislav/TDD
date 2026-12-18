@@ -21,4 +21,12 @@ def create_app(database, get_order):
         data = request.get_json()
         return ledger.apply("accrue", data["operationId"], data["orderId"])
 
+    @app.post("/redemptions")
+    def redeem():
+        return {"error": "NOT_IMPLEMENTED"}, 501
+
+    @app.post("/refunds")
+    def refund():
+        return {"error": "NOT_IMPLEMENTED"}, 501
+
     return app

@@ -22,6 +22,7 @@ def client(database, orders):
     return app.test_client()
 
 
+REDEMPTION = {"operationId": "r1", "orderId": "next", "amount": 30}
 ACCRUAL = {"operationId": "a1", "orderId": "first"}
 
 
@@ -42,3 +43,66 @@ def test_unpaid_order_earns_nothing(client):
     assert response.status_code == 409
     assert response.json == {"error": "INVALID_STATUS"}
     assert client.get("/balances/alice").json == {"balance": 0}
+
+
+def test_redeem_at_limit(client):
+    client.post("/accruals", json=ACCRUAL)
+    response = client.post("/redemptions", json=REDEMPTION)
+
+    assert response.status_code == 200
+    assert response.json == {"delta": -30, "balance": 5}
+    assert client.get("/balances/alice").json == {"balance": 5}
+
+
+def test_cannot_spend_more_than_balance(client):
+    response = client.post("/redemptions", json=REDEMPTION)
+
+    assert response.status_code == 409
+    assert response.json == {"error": "LOW_BALANCE"}
+    assert client.get("/balances/alice").json == {"balance": 0}
+
+
+@pytest.mark.parametrize("amount", [0, -1, 1.5, True, "2", None])
+def test_bad_amount_is_rejected(client, amount):
+    data = {**REDEMPTION, "amount": amount}
+    response = client.post("/redemptions", json=data)
+    assert response.status_code == 400
+    assert response.json == {"error": "INVALID_AMOUNT"}
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {},
+        {**ACCRUAL, "orderId": "../bad"},
+        {**ACCRUAL, "operationId": ""},
+        {**ACCRUAL, "totalKopecks": 999_999},
+        {**ACCRUAL, "userId": "bob"},
+    ],
+)
+def test_invalid_request_never_reaches_order_service(client, orders, data):
+    response = client.post("/accruals", json=data)
+    assert response.status_code == 400
+    orders.assert_not_called()
+
+
+def test_refund_reverses_original_credit(client, orders):
+    client.post("/accruals", json=ACCRUAL)
+    client.post("/redemptions", json=REDEMPTION)
+    orders.side_effect = None
+    orders.return_value = Order("alice", 100_000, 300, "REFUNDED")
+
+    response = client.post("/refunds", json={"operationId": "f1", "orderId": "first"})
+
+    assert response.status_code == 200
+    assert response.json == {"delta": -35, "balance": -30}
+    assert client.get("/balances/alice").json == {"balance": -30}
+
+
+def test_refund_without_credit_is_rejected(client, orders):
+    orders.side_effect = None
+    orders.return_value = Order("alice", 100_000, 0, "REFUNDED")
+
+    response = client.post("/refunds", json={"operationId": "f2", "orderId": "first"})
+    assert response.status_code == 409
+    assert response.json == {"error": "NO_ACCRUAL"}
