@@ -16,8 +16,8 @@ def orders():
 
 
 @pytest.fixture
-def client(tmp_path, orders):
-    app = create_app(tmp_path / "test.sqlite", orders)
+def client(database, orders):
+    app = create_app(database, orders)
     app.testing = True
     return app.test_client()
 
