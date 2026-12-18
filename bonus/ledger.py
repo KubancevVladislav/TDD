@@ -3,7 +3,6 @@ from contextlib import closing
 
 from .rules import BonusError, check_redemption, earned
 
-
 REQUIRED_STATUS = {
     "accrue": "PAID",
     "redeem": "CREATED",
