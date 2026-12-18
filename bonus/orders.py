@@ -42,6 +42,10 @@ def fetch_order(base_url: str, order_id: str) -> Order:
     except ValueError as error:
         raise OrderServiceError("INVALID_ORDER") from error
 
+    return parse_order(data, order_id)
+
+
+def parse_order(data, order_id: str) -> Order:
     if not isinstance(data, dict) or data.get("orderId") != order_id:
         raise OrderServiceError("INVALID_ORDER")
 
