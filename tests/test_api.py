@@ -106,3 +106,38 @@ def test_refund_without_credit_is_rejected(client, orders):
     response = client.post("/refunds", json={"operationId": "f2", "orderId": "first"})
     assert response.status_code == 409
     assert response.json == {"error": "NO_ACCRUAL"}
+
+
+def test_repeat_after_redemption_returns_original_receipt(client, orders):
+    credit = client.post("/accruals", json=ACCRUAL)
+    debit = client.post("/redemptions", json=REDEMPTION)
+    orders.reset_mock()
+
+    assert client.post("/accruals", json=ACCRUAL).json == credit.json
+    assert client.post("/redemptions", json=REDEMPTION).json == debit.json
+    assert client.get("/balances/alice").json == {"balance": 5}
+    orders.assert_not_called()
+
+
+def test_operation_id_cannot_be_reused_with_new_amount(client):
+    client.post("/accruals", json=ACCRUAL)
+    client.post("/redemptions", json=REDEMPTION)
+
+    response = client.post("/redemptions", json={**REDEMPTION, "amount": 1})
+    assert response.status_code == 409
+    assert response.json == {"error": "OPERATION_CONFLICT"}
+    assert client.get("/balances/alice").json == {"balance": 5}
+
+
+def test_cannot_credit_order_twice_with_different_ids(client):
+    client.post("/accruals", json=ACCRUAL)
+    response = client.post("/accruals", json={**ACCRUAL, "operationId": "a2"})
+    assert response.status_code == 409
+    assert response.json == {"error": "ALREADY_PROCESSED"}
+    assert client.get("/balances/alice").json == {"balance": 35}
+
+
+def test_failed_attempt_does_not_use_up_id(client):
+    assert client.post("/redemptions", json=REDEMPTION).status_code == 409
+    client.post("/accruals", json=ACCRUAL)
+    assert client.post("/redemptions", json=REDEMPTION).json["balance"] == 5
